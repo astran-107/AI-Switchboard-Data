@@ -55,7 +55,8 @@ jobs:
       - name: Commit changes when the list has changed
         shell: bash
         env:
-          COMMIT_MSG: ${{ github.event_name == 'workflow_dispatch' && 'manual update: domains' || 'update: domains' }}
+          COMMIT_MSG: >-
+            ${{ github.event_name == 'workflow_dispatch' && 'manual update: domains' || 'update: domains' }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
