@@ -1,0 +1,77 @@
+name: Update AI Switchboard Domain List
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download upstream hosts data
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 "$URL" --output hosts.txt
+
+          test -s hosts.txt
+
+      - name: Extract and validate domains
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          awk '$1 == "0.0.0.0" && NF >= 2 {
+            domain = tolower($2)
+            if (domain !~ /^[0-9.]+$/ && domain !~ /^[0-9a-f:]+$/) {
+              print domain
+            }
+          }' hosts.txt | LC_ALL=C sort -u > domains_new.txt
+
+          sed -i '/^[[:space:]]*$/d' domains_new.txt
+
+          COUNT=$(wc -l < domains_new.txt)
+          echo "Extracted $COUNT unique domains."
+
+          # Refuse to replace a known-good list with an empty or suspiciously small file.
+          if [ "$COUNT" -lt 1000 ]; then
+            echo "ERROR: Domain list is unexpectedly small; keeping the existing domains.txt."
+            exit 1
+          fi
+
+          if grep -qvE '^[a-zA-Z0-9.-]+$' domains_new.txt; then
+            echo "ERROR: The generated domain list contains invalid entries."
+            exit 1
+          fi
+
+      - name: Commit changes when the list has changed
+        shell: bash
+        env:
+          COMMIT_MSG: ${{ github.event_name == 'workflow_dispatch' && 'manual update: domains' || 'update: domains' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          if ! cmp -s domains.txt domains_new.txt; then
+            mv domains_new.txt domains.txt
+            git add domains.txt
+            git commit -m "${COMMIT_MSG} [skip ci]"
+            git push
+            echo "Domain list updated."
+          else
+            rm -f domains_new.txt
+            echo "Domain list is already up to date."
+          fi
+
+      - name: Clean temporary files
+        if: always()
+        run: rm -f hosts.txt domains_new.txt
